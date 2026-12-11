@@ -31,10 +31,16 @@ d=$(pactl load-module module-null-sink sink_name=desktop sink_properties=device.
 m=$(pactl load-module module-null-sink sink_name=mirotalk_mix sink_properties=device.description=MiroTalk-Mix)
 r=$(pactl load-module module-remap-source master=mirotalk_mix.monitor source_name=mirotalk_mic source_properties=device.description=MiroTalk-Mic)
 l=$(pactl load-module module-loopback source=desktop.monitor sink="$sink" latency_msec=50)
+# Apps enter the call at 60%. The headphone copy above stays at full volume.
+a=$(pactl load-module module-loopback source=desktop.monitor sink=mirotalk_mix latency_msec=50)
 sleep 0.3
+app_input=$(pactl list sink-inputs | awk -v m="$a" '
+	/^Sink Input #/ {id=$3; sub(/^#/,"",id)}
+	/Owner Module:/ && $3==m {print id; exit}
+')
+pactl set-sink-input-volume "$app_input" 60%
+pactl set-source-volume "$src" 100%
 
-pw-link desktop:monitor_FL mirotalk_mix:playback_FL
-pw-link desktop:monitor_FR mirotalk_mix:playback_FR
 pw-link -o | awk -v p="$src:" 'index($0, p)==1 && /capture_/ {print}' | while read -r port; do
 	case $port in
 	*MONO|*FL) pw-link "$port" mirotalk_mix:playback_FL || true ;;
@@ -57,7 +63,7 @@ card=$card
 prev_sink=$prev_sink
 prev_profile=$prev_profile
 autoswitch=${autoswitch:-true}
-modules=$l $r $m $d
+modules=$l $a $r $m $d
 STATE
 
 echo "Installed. In Brave, choose MiroTalk-Mic before you join."

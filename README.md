@@ -8,7 +8,7 @@ Connect the headset, then:
 ./install
 ```
 
-In Brave, choose **MiroTalk-Mic** before you join. The headphones stay in call mode, so they sound like a phone until you remove it.
+In Brave, choose **MiroTalk-Mic** before you join. Your voice goes out at full volume. App audio in the call is at 60%. What you hear in the headphones stays full. The headphones stay in call mode, so they sound like a phone until you remove it.
 
 ```sh
 ./uninstall
