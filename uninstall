@@ -1,0 +1,28 @@
+#!/bin/bash
+# Remove the MiroTalk mix and put the headset back.
+set -eu
+state="${XDG_STATE_HOME:-$HOME/.local/state}/mirotalk-audio"
+if [ ! -f "$state" ]; then
+	echo "Nothing installed."
+	exit 1
+fi
+# shellcheck disable=SC1090
+. "$state"
+
+if [ -n "${prev_sink:-}" ] && pactl list short sinks | awk -v s="$prev_sink" '$2==s {found=1} END {exit !found}'; then
+	pactl set-default-sink "$prev_sink" || true
+fi
+
+for id in ${modules:-}; do
+	pactl unload-module "$id" 2>/dev/null || true
+done
+pactl list short modules | awk '/sink_name=desktop|sink_name=mirotalk_mix|source_name=mirotalk_mic|source=desktop\.monitor/ {print $1}' | tac | while read -r id; do
+	pactl unload-module "$id" 2>/dev/null || true
+done
+
+if [ -n "${prev_profile:-}" ] && [ -n "${card:-}" ]; then
+	pactl set-card-profile "$card" "$prev_profile" || pactl set-card-profile "$card" a2dp-sink || true
+fi
+wpctl settings bluetooth.autoswitch-to-headset-profile "${autoswitch:-true}" >/dev/null || true
+rm -f "$state"
+echo "Removed. Headphones are back on their previous mode."

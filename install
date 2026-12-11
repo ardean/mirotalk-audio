@@ -1,0 +1,64 @@
+#!/bin/bash
+# Mix the headset mic and desktop audio into one microphone: MiroTalk-Mic.
+set -eu
+state="${XDG_STATE_HOME:-$HOME/.local/state}/mirotalk-audio"
+mkdir -p "$(dirname "$state")"
+if [ -f "$state" ]; then
+	echo "Already installed. Run ./uninstall first."
+	exit 1
+fi
+
+card=$(pactl list short cards | awk '/bluez_card/ {print $2; exit}')
+[ -n "$card" ] || { echo "No Bluetooth headset found."; exit 1; }
+
+prev_sink=$(pactl info | awk -F': ' '/Default Sink/ {print $2}')
+prev_profile=$(pactl list cards | awk -v c="$card" '
+	$0 ~ "Name: " c {hit=1}
+	hit && /Active Profile:/ {print $3; exit}
+')
+autoswitch=$(wpctl settings bluetooth.autoswitch-to-headset-profile | awk '/Value:/ {print $2}')
+
+wpctl settings bluetooth.autoswitch-to-headset-profile false
+pactl set-card-profile "$card" headset-head-unit \
+	|| pactl set-card-profile "$card" headset-head-unit-cvsd
+sleep 1
+
+sink=$(pactl list short sinks | awk '/bluez_output/ {print $2; exit}')
+src=$(pactl list short sources | awk '/bluez_input/ && $2 !~ /\.monitor$/ {print $2; exit}')
+[ -n "$sink" ] && [ -n "$src" ] || { echo "Headset mic or speaker did not come up."; exit 1; }
+
+d=$(pactl load-module module-null-sink sink_name=desktop sink_properties=device.description=Desktop)
+m=$(pactl load-module module-null-sink sink_name=mirotalk_mix sink_properties=device.description=MiroTalk-Mix)
+r=$(pactl load-module module-remap-source master=mirotalk_mix.monitor source_name=mirotalk_mic source_properties=device.description=MiroTalk-Mic)
+l=$(pactl load-module module-loopback source=desktop.monitor sink="$sink" latency_msec=50)
+sleep 0.3
+
+pw-link desktop:monitor_FL mirotalk_mix:playback_FL
+pw-link desktop:monitor_FR mirotalk_mix:playback_FR
+pw-link -o | awk -v p="$src:" 'index($0, p)==1 && /capture_/ {print}' | while read -r port; do
+	case $port in
+	*MONO|*FL) pw-link "$port" mirotalk_mix:playback_FL || true ;;
+	esac
+	case $port in
+	*MONO|*FR) pw-link "$port" mirotalk_mix:playback_FR || true ;;
+	esac
+done
+
+pactl set-default-sink desktop
+pactl list sink-inputs | awk '
+	/^Sink Input #/ {id=$3; sub(/^#/,"",id)}
+	/node.name = "Brave"/ {print id}
+' | while read -r id; do
+	pactl move-sink-input "$id" desktop || true
+done
+
+cat > "$state" << STATE
+card=$card
+prev_sink=$prev_sink
+prev_profile=$prev_profile
+autoswitch=${autoswitch:-true}
+modules=$l $r $m $d
+STATE
+
+echo "Installed. In Brave, choose MiroTalk-Mic before you join."
+echo "New apps are shared. An app already playing on the headphones stays there until you set it to Desktop in pavucontrol."
